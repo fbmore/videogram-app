@@ -7,11 +7,13 @@
 <meta name="robots" content="noindex">
 <!-- Static fallback for link previews. Per-share OG tags (real title, cover
      image) are served by the Worker's /v/<id> route; this only covers a
-     direct view.html#hash link, whose hash never reaches any server. -->
+     direct view.html#hash link, whose hash never reaches any server. The
+     viewer swaps its address to /v/<id> on load, so links copied from the
+     address bar get the real preview. -->
 <meta property="og:title" content="Shared with you">
 <meta property="og:description" content="Content shared with you — the link expires on its own.">
 <meta property="og:image" content="https://videogramapp.com/logo.png">
-<link rel="icon" type="image/png" href="logo.png">
+<link rel="icon" type="image/png" href="/logo.png">
 <style>
   :root{--ink:#fff;--muted:rgba(255,255,255,.55);--canvas:#000;--surface:rgba(255,255,255,.06);--line:rgba(255,255,255,.1);--accent:#2b6acc}
   *{box-sizing:border-box}
@@ -63,7 +65,7 @@
 <div class="wrap">
   <header>
     <a class="brand" href="https://videogramapp.com">
-      <img src="logo.png" alt="">
+      <img src="/logo.png" alt="">
       <span class="name">Videogram</span>
     </a>
   </header>
@@ -99,6 +101,15 @@
   var recordName = hashParts[0];
   var DEMO = /[?&]demo(=|&|$)/.test(location.search);
   if (DEMO && !recordName) recordName = 'demo';
+
+  // Show the share's /v/<id> address instead of view.html#<id>. A #hash never
+  // reaches a server, so a copied view.html link previews as the generic
+  // card; /v/<id> is answered by the Worker with the share's own title and
+  // cover, and sends people back here. Same origin, no reload.
+  if (!DEMO && /^[A-Za-z0-9-]{10,100}$/.test(recordName) && history.replaceState) {
+    var item = /^[0-9]+$/.test(hashParts[1] || '') ? hashParts[1] : '';
+    try { history.replaceState(null, '', '/v/' + recordName + (item ? '?p=' + item : '')); } catch (err) {}
+  }
 
   if (reportLinkSetup()) {} // see function below
   function reportLinkSetup(){

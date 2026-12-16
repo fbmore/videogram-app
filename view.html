@@ -93,6 +93,7 @@
   // ──
 
   var content = document.getElementById('content');
+  var counted = false; // one view per page load, however often it retries
   function state(html){ content.innerHTML = '<div class="state">' + html + '</div>'; }
 
   // #<recordName>[/<itemNumber>] — the Worker's /v/<id>?p=N route rewrites
@@ -125,21 +126,87 @@
   if (!recordName) { state('This link is missing its share id.'); return; }
   if (!ENVS.length && !DEMO) { state('Viewer not configured yet — fill in view.html\'s CONFIGURE block.'); return; }
 
-  function lookup(i){
-    if (i >= ENVS.length) { state('<b>This link has expired</b><br>or the share was taken down.'); return; }
+  // Finds the record and calls done(rec), or done(null, failed). `failed` is
+  // true when a database couldn't be asked (offline, iCloud down, throttled):
+  // only a clear "not found" may be reported as an expired link, or people
+  // are told a video is gone while it is still there.
+  function findRecord(done, i, failed){
+    i = i || 0;
+    if (i >= ENVS.length) { done(null, !!failed); return; }
     var e = ENVS[i];
     fetch('https://api.apple-cloudkit.com/database/1/' + CONTAINER + '/' + e.env + '/public/records/lookup?ckAPIToken=' + e.token, {
       method: 'POST',
       body: JSON.stringify({ records: [{ recordName: recordName }] })
     }).then(function(r){ return r.json(); }).then(function(resp){
       var rec = resp.records && resp.records[0];
-      if (!rec || rec.serverErrorCode || !rec.fields) { lookup(i + 1); return; }
+      if (rec && !rec.serverErrorCode && rec.fields) return { rec: rec };
+      return { failed: !(rec && rec.serverErrorCode === 'NOT_FOUND') };
+    }).catch(function(){ return { failed: true }; }).then(function(res){
+      if (res.rec) done(res.rec);
+      else findRecord(done, i + 1, failed || res.failed);
+    });
+  }
+
+  function showMissing(failed){
+    if (!failed) { state('<b>This link has expired</b><br>or the share was taken down.'); return; }
+    state('<b>Couldn’t load this video.</b><br>Check your connection and try again.'
+      + '<br><br><button type="button" class="dl" id="retry">Try again</button>');
+    document.getElementById('retry').addEventListener('click', load);
+  }
+
+  function load(){
+    state('Loading…');
+    findRecord(function(rec, failed){
+      if (!rec) { showMissing(failed); return; }
       try { render(rec); }
       catch (err) {
         console.error('render failed', err);
         state('<b>Something went wrong displaying this share.</b><br>Please try again.');
       }
-    }).catch(function(){ lookup(i + 1); });
+    });
+  }
+
+  // CloudKit's video address is signed and stops working after a few hours.
+  // A page left open past that gets a new one when playback breaks (resuming
+  // where it was) or when Download is pressed, instead of a dead player.
+  function keepFresh(){
+    var video = content.querySelector('video');
+    var link = content.querySelector('a.dl');
+    var signedAt = Date.now(), busy = false;
+    function renew(then, unreachable){
+      if (busy) return;
+      busy = true;
+      findRecord(function(rec, failed){
+        busy = false;
+        if (!rec && failed) { unreachable(); return; }
+        var exp = rec && rec.fields.expiresAt;
+        var url = rec && !(exp && exp.value < Date.now()) ? shareVideoURL(rec) : '';
+        if (!url) { showMissing(false); return; }
+        signedAt = Date.now();
+        link.href = url;
+        then(url);
+      });
+    }
+    video.addEventListener('error', function(){
+      // A fresh address that fails is a real playback problem: asking again
+      // would loop.
+      if (Date.now() - signedAt < 60000) return;
+      var at = video.currentTime || 0, playing = !video.paused;
+      renew(function(url){
+        video.addEventListener('loadedmetadata', function(){
+          if (at) video.currentTime = at;
+          if (playing) { var p = video.play(); if (p && p.catch) p.catch(function(){}); }
+        }, { once: true });
+        video.src = url;
+      }, function(){ showMissing(true); });
+    });
+    link.addEventListener('click', function(ev){
+      if (Date.now() - signedAt < 30 * 60000) return;
+      ev.preventDefault();
+      // If iCloud can't be asked, try the old address rather than take away
+      // a video that may still be playing.
+      renew(function(url){ location.href = url; }, function(){ location.href = link.href; });
+    });
   }
 
   // ──────────────────────────────────────────────────────────────────────
@@ -161,19 +228,12 @@
     if (expiresAt && expiresAt.getTime() < Date.now()) { state('<b>This link has expired.</b>'); return; }
     document.title = title + ' - shared';
 
-    var items = (f.items && f.items.value) || [];
-    var types = (f.itemTypes && f.itemTypes.value) || [];
-
     // Videogram shares exactly one exported video. Anything else is a share
     // written by an older build or another app against the same container —
     // say so rather than rendering an empty page.
-    var videoIndex = -1;
-    for (var i = 0; i < items.length; i++) {
-      if ((types[i] || 'video') === 'video') { videoIndex = i; break; }
-    }
-    if (videoIndex < 0) { state('<b>Nothing to play here.</b><br>This link has no video attached.'); return; }
+    var videoURL = shareVideoURL(rec);
+    if (!videoURL) { state('<b>Nothing to play here.</b><br>This link has no video attached.'); return; }
 
-    var videoURL = assetURL(items[videoIndex], 'video.mp4');
     var posterURL = f.cover ? assetURL(f.cover, 'cover.jpg') : '';
 
     var html = '<h1>' + escapeHTML(title) + '</h1>';
@@ -198,7 +258,24 @@
 
     content.innerHTML = html;
 
-    if (!DEMO) { try { fetch(VIEW_COUNTER_BASE + '/hit/' + encodeURIComponent(recordName)); } catch (err) {} }
+    if (!DEMO) {
+      keepFresh();
+      if (!counted) {
+        counted = true;
+        fetch(VIEW_COUNTER_BASE + '/hit/' + encodeURIComponent(recordName)).catch(function(){});
+      }
+    }
+  }
+
+  /// The address of the share's first video, '' if it has none.
+  function shareVideoURL(rec){
+    var f = rec.fields || {};
+    var items = (f.items && f.items.value) || [];
+    var types = (f.itemTypes && f.itemTypes.value) || [];
+    for (var i = 0; i < items.length; i++) {
+      if ((types[i] || 'video') === 'video') return assetURL(items[i], 'video.mp4');
+    }
+    return '';
   }
 
   function assetURL(item, filename){
@@ -241,7 +318,7 @@
   }
 
   if (DEMO) { renderDemo(); }
-  else { lookup(0); }
+  else { load(); }
 })();
 </script>
 </body>

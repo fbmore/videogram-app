@@ -134,10 +134,14 @@
     i = i || 0;
     if (i >= ENVS.length) { done(null, !!failed); return; }
     var e = ENVS[i];
-    fetch('https://api.apple-cloudkit.com/database/1/' + CONTAINER + '/' + e.env + '/public/records/lookup?ckAPIToken=' + e.token, {
+    // A connection that stalls never errors on its own: without a limit the
+    // page says "Loading…" forever and Download does nothing.
+    var tooSlow = new Promise(function(_, reject){ setTimeout(function(){ reject(new Error('timeout')); }, 15000); });
+    var asked = fetch('https://api.apple-cloudkit.com/database/1/' + CONTAINER + '/' + e.env + '/public/records/lookup?ckAPIToken=' + e.token, {
       method: 'POST',
       body: JSON.stringify({ records: [{ recordName: recordName }] })
-    }).then(function(r){ return r.json(); }).then(function(resp){
+    }).then(function(r){ return r.json(); });
+    Promise.race([asked, tooSlow]).then(function(resp){
       var rec = resp.records && resp.records[0];
       if (rec && !rec.serverErrorCode && rec.fields) return { rec: rec };
       return { failed: !(rec && rec.serverErrorCode === 'NOT_FOUND') };

@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<!-- The picture link previews show for videogramapp.com. make.py puts the page's own words in. -->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<style>
+  *{box-sizing:border-box;margin:0}
+  html,body{width:1200px;height:630px;overflow:hidden}
+  body{position:relative;color:#fff;font-family:ui-rounded,"SF Pro Rounded",-apple-system,system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased;
+    background:radial-gradient(46% 80% at 76% 46%,#4a382a,transparent 72%),#000}
+  .words{position:absolute;left:72px;top:0;bottom:0;width:500px;display:flex;flex-direction:column;justify-content:center}
+  .brand{display:flex;align-items:center;gap:18px;margin-bottom:32px}
+  .brand img{width:76px;height:76px;border-radius:17px}
+  .name{font-size:44px;font-weight:600;letter-spacing:-.02em}
+  h1{font-size:62px;line-height:1.06;font-weight:700;letter-spacing:-.025em;text-wrap:balance}
+  .note{margin-top:26px;font-size:27px;color:rgba(255,255,255,.72)}
+  /* two phones, cut by the bottom edge so the screens stay readable in a chat */
+  .phone{position:absolute;width:304px;padding:9px;border-radius:52px;background:#0b0b0c;
+    box-shadow:0 0 0 1.5px #55555a inset,0 0 0 1px #000,0 30px 70px rgba(0,0,0,.6)}
+  .phone img{display:block;width:100%;border-radius:43px}
+  .back{left:858px;top:104px}
+  .front{left:606px;top:44px}
+</style>
+</head>
+<body>
+  <div class="words">
+    <div class="brand"><img src="../../logo.png" alt=""><span class="name" id="name"></span></div>
+    <h1 id="title"></h1>
+    <div class="note" id="note"></div>
+  </div>
+  <div class="phone back"><img src="transcript.webp" alt=""></div>
+  <div class="phone front"><img src="layout.webp" alt=""></div>
+<script>
+  var d=JSON.parse(decodeURIComponent(location.hash.slice(1)));
+  for(var k in d) document.getElementById(k).textContent=d[k];
+</script>
+</body>
+</html>
